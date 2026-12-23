@@ -1,0 +1,12 @@
+node_modules/
+.DS_Store
+.env*
+.cache/
+*.log
+*.traineddata
+*.csv
+data/
+uploads/
+*.db
+*.sqlite*
+.streamlit/
