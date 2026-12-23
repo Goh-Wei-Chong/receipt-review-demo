@@ -5,11 +5,18 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "vendor": "node scripts/vendor.mjs"
+    "vendor": "node scripts/vendor.mjs && node scripts/vendor-paddle.mjs"
   },
   "dependencies": {
+    "@paddleocr/paddleocr-js": "0.4.2",
+    "@techstark/opencv-js": "4.10.0-release.1",
     "@tesseract.js-data/eng": "1.0.0",
+    "onnxruntime-web": "1.24.3",
     "tesseract.js": "7.0.0",
     "tesseract.js-core": "7.0.0"
+  },
+  "devDependencies": {
+    "esbuild-wasm": "0.25.12",
+    "pngjs": "7.0.0"
   }
 }

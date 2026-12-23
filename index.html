@@ -95,11 +95,11 @@
         <div class="intro">
           <div>
             <h1>Review a receipt</h1>
-            <p>Try a sample or choose a photo. Images stay on your device.</p>
+            <p>Images stay on your device. PaddleOCR loads about 54 MB on first use.</p>
           </div>
           <label class="button primary upload"
             ><svg><use href="#upload" /></svg>Choose image
-            <input type="file" id="file" accept="image/jpeg,image/png" aria-label="Choose image" />
+            <input type="file" id="file" accept="image/jpeg,image/png,image/webp" aria-label="Choose image" />
           </label>
         </div>
         <div id="notice" role="alert" hidden></div>
@@ -133,7 +133,7 @@
                 <svg><use href="#next" /></svg>
               </button>
             </div>
-            <div class="drop" hidden>Drop a JPEG or PNG here</div>
+            <div class="drop" hidden>Drop a JPEG, PNG or still WebP here</div>
           </section>
           <section class="sheet" aria-label="Receipt fields">
             <div class="sheet-title">
@@ -264,15 +264,16 @@
         <li>
           <strong>Read a receipt</strong>
           <p>
-            Browse three fictional samples, or choose a printed English receipt as a JPEG or PNG up to 10
-            MB and 25 megapixels.
+            Browse three fictional samples, or choose a printed English receipt as a JPEG, PNG or
+            still WebP up to 10 MB and 25 megapixels.
           </p>
         </li>
         <li>
           <strong>Check the OCR</strong>
           <p>
-            The samples open with text already read by Tesseract. Use Run OCR to scan again in your
-            browser, or switch to OCR text to inspect what it read.
+            Samples open with saved text. Run OCR reads the image with PaddleOCR v6 in your browser.
+            If it cannot load or read any text, Tesseract tries locally. Select OCR text to inspect
+            the result.
           </p>
         </li>
         <li>

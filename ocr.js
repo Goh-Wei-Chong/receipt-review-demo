@@ -1,15 +1,62 @@
 import { readPhoto } from "./photo.js";
+import { scanPaddle } from "./paddle.js";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_PIXELS = 25_000_000;
 const MAX_EDGE = 2000;
 const ASSETS = new URL("./vendor/", import.meta.url);
 
+// A static WebP can be lossy (VP8), lossless (VP8L), or wrapped in VP8X
+// with optional metadata. Verify the actual frame as well as the canvas.
+// https://developers.google.com/speed/webp/docs/riff_container
+function webpDimensions(data) {
+  if (data.getUint32(4, true) + 8 !== data.byteLength) return null;
+  const uint24 = (at) => data.getUint16(at, true) + data.getUint8(at + 2) * 65536;
+  let canvas;
+  let frame;
+  for (let pos = 12; pos < data.byteLength;) {
+    if (pos + 8 > data.byteLength) return null;
+    const type = String.fromCharCode(...new Uint8Array(data.buffer, pos, 4));
+    const size = data.getUint32(pos + 4, true);
+    const start = pos + 8;
+    const end = start + size;
+    if (end > data.byteLength || (size % 2 && (end === data.byteLength || data.getUint8(end)))) {
+      return null;
+    }
+    if (type === "ANIM" || type === "ANMF" ||
+        (type === "VP8X" && size && (data.getUint8(start) & 2))) {
+      throw new Error("Animated WebP is unsupported. Choose a still image.");
+    }
+    if (type === "VP8X") {
+      if (pos !== 12 || size !== 10) return null;
+      canvas = [uint24(start + 4) + 1, uint24(start + 7) + 1];
+    } else if (type === "VP8 ") {
+      if (frame || size < 10 || (data.getUint8(start) & 1) || uint24(start + 3) !== 0x2a019d) {
+        return null;
+      }
+      frame = [data.getUint16(start + 6, true) & 0x3fff, data.getUint16(start + 8, true) & 0x3fff];
+    } else if (type === "VP8L") {
+      if (frame || size < 5 || data.getUint8(start) !== 0x2f) return null;
+      const bits = data.getUint32(start + 1, true);
+      if (bits >>> 29) return null;
+      frame = [(bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1];
+    } else if (pos === 12) {
+      return null;
+    }
+    pos = end + size % 2;
+  }
+  if (!frame || (canvas && (canvas[0] !== frame[0] || canvas[1] !== frame[1]))) return null;
+  return frame;
+}
+
 // Inspect the encoded dimensions before allocating a potentially huge bitmap.
 // Browser-provided MIME types and file extensions are only hints.
 function dimensions(bytes) {
   const data = new DataView(bytes);
   if (data.byteLength < 24) return null;
+  if (data.getUint32(0) === 0x52494646 && data.getUint32(8) === 0x57454250) {
+    return webpDimensions(data);
+  }
   if (
     data.getUint32(0) === 0x89504e47 &&
     data.getUint32(4) === 0x0d0a1a0a &&
@@ -39,10 +86,10 @@ function dimensions(bytes) {
 
 export async function prepareImage(blob) {
   if (!(blob instanceof Blob) || !blob.size || blob.size > MAX_BYTES) {
-    throw new Error("Choose a JPEG or PNG up to 10 MB.");
+    throw new Error("Choose a JPEG, PNG or still WebP up to 10 MB.");
   }
   const [width, height] = dimensions(await blob.arrayBuffer()) || [];
-  if (!width || !height) throw new Error("Choose a valid JPEG or PNG receipt.");
+  if (!width || !height) throw new Error("Choose a valid JPEG, PNG or still WebP receipt.");
   if (width * height > MAX_PIXELS || Math.max(width, height) > 16384) {
     throw new Error(
       "Please resize your receipt to 25 megapixels or less, with each side under 16,384 pixels.",
@@ -63,7 +110,7 @@ export async function prepareImage(blob) {
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     return canvas;
   } catch {
-    throw new Error("The photo could not be read. Try another JPEG or PNG.");
+    throw new Error("The photo could not be read. Try another JPEG, PNG or still WebP.");
   } finally {
     bitmap?.close();
   }
@@ -95,9 +142,14 @@ async function createWorker(errorHandler, logger) {
   return { worker, mode: Tesseract.PSM.SINGLE_BLOCK };
 }
 
-// One disposable worker per scan. The engine gets the prepared pixels only,
-// never a URL or the original file with its embedded metadata.
-export async function recognize(canvas, onProgress = () => {}, startWorker = createWorker) {
+// Both local engines share one deadline. Neither receives the original file,
+// any embedded metadata or a URL pointing to the user's receipt.
+export async function recognize(
+  canvas,
+  onProgress = () => {},
+  primary = scanPaddle,
+  fallback = scanTesseract,
+) {
   if (
     !(canvas instanceof HTMLCanvasElement) ||
     !canvas.width ||
@@ -106,6 +158,19 @@ export async function recognize(canvas, onProgress = () => {}, startWorker = cre
   ) {
     throw new Error("Prepare a receipt image before scanning.");
   }
+  const deadline = performance.now() + 60_000;
+  try {
+    return await primary(canvas, onProgress, deadline);
+  } catch {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) throw new Error("Scanning took too long. Try a smaller image or a sample.");
+    const progress = (fraction, retrying) => onProgress(fraction, retrying, "Trying Tesseract");
+    const result = await fallback(canvas, progress, remaining);
+    return { ...result, engine: "Tesseract" };
+  }
+}
+
+export async function scanTesseract(canvas, onProgress, timeout, startWorker = createWorker) {
   let worker;
   let timer;
   let finished = false;
@@ -145,7 +210,7 @@ export async function recognize(canvas, onProgress = () => {}, startWorker = cre
       timer = setTimeout(() => {
         timedOut = true;
         reject();
-      }, 60_000);
+      }, timeout);
       scan(reject).then(resolve, reject);
     });
   } catch {

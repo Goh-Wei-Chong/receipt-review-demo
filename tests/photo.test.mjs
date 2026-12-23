@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assessRead, evenLighting, smoothPrint, textDirection } from "../photo.js";
-import { recognize } from "../ocr.js";
+import { scanTesseract } from "../ocr.js";
 
 function pixels(width, height, gray) {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -97,7 +97,7 @@ async function scan(image, ...readings) {
       async terminate() { terminated = true; },
     },
   });
-  const result = await recognize(preview, (value) => progress.push(value), engine);
+  const result = await scanTesseract(preview, (value) => progress.push(value), 60_000, engine);
   assert.ok(terminated);
   assert.equal(readings.length, 0);
   assert.deepEqual(progress, progress.toSorted((a, b) => a - b));

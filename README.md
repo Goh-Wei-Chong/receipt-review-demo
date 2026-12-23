@@ -6,50 +6,107 @@ Turn a receipt image into an expense entry. Compare the original photo with the 
 
 ## Try it in a minute
 
-1. Select **Run OCR** to scan the café receipt, then switch to **OCR text**. The first scan downloads the English recognition model.
+1. Select **Run OCR** to scan the café receipt, then switch to **OCR text**. The first scan loads about 54 MB of PaddleOCR files before compression. Browsing the sample previews needs no OCR downloads.
 2. Change `DEMO CAFE` to `Demo Cafe`. The original value stays visible under the edit.
 3. Choose **Approve receipt**, then **View ledger** to see the corrected entry. Try another sample with the arrows, or choose a printed English receipt.
 4. **Export CSV** downloads only approved rows. Open a second tab to see its independent, empty ledger.
 
 ## Design
 
-- **Image preparation** checks JPEG and PNG signatures and dimensions, handles orientation and limits the longest side to 2,000 pixels. Each tab can hold up to six selected photos in addition to the fictional samples.
-- **Recognition** uses a disposable Tesseract.js worker and an English LSTM model. The sample previews use precomputed OCR from the same images. Selecting a file or pressing Run OCR processes the actual pixels in the browser.
-- **Photo recovery** checks text alignment and contrast on a thumbnail. A weak reading, faint print or likely tilt can trigger a second scan on an adjusted copy. The app straightens tilted text, evens out shadows on faint pages and smooths grain on upright, high-contrast photos. Sideways pages can need a third scan to find the right direction. All attempts share a 60-second limit. The app compares complete readings using confidence, text coverage and price patterns. A failed retry leaves the best completed reading available.
+- **Image preparation** checks JPEG, PNG and still WebP signatures and dimensions, rejects animated WebP, handles orientation and limits the longest side to 2,000 pixels. Each tab can hold up to six selected photos in addition to the fictional samples.
+- **Recognition** uses the pretrained PP-OCRv6 Small text detector and recognizer. A dedicated worker runs PaddleOCR.js with OpenCV.js and ONNX Runtime Web on the device. The detector locates text boxes, the recognizer reads them and the app groups boxes into rows to keep labels next to their amounts. The sample previews use saved results from these same models.
+- **Photo recovery** checks text alignment and contrast on a thumbnail. The app straightens text on a temporary copy, tries the opposite rotation for weak sideways readings and can adjust shadow or grain when a scan is unclear. It compares complete readings using confidence, text coverage and price patterns. A failed retry leaves the best completed reading available.
+- **Fallback** runs Tesseract.js locally if PaddleOCR cannot load, fails during recognition or returns no text. The review form identifies the engine used. All attempts share a 60-second limit, including the first download. The browser can cache static model files under its usual HTTP cache rules.
 - **Extraction** uses text rules for merchant, transaction date, currency and total. For example, a bare dollar sign cannot establish which dollar currency was used. Uncertain fields can be left blank for review.
 - **Review** keeps the prediction separate from edits, validates dates and amounts, groups totals by currency and protects CSV cells against spreadsheet formulas.
 - **Isolation** is built into the static deployment. There is no account, database connection, receipt API, analytics script or persistent receipt store. The site serves its own static files, including OCR assets. Selected images, recognized text and edits stay in memory in the current tab. Reset or refresh to clear them. Downloaded CSV files remain on the device.
 
-This is a standalone browser adaptation of the receipt review workflow. It uses a smaller set of extraction rules than the server application. The three fictional samples are functional examples, not an accuracy benchmark. Faint print, skew, handwriting and unusual layouts can lead to errors.
+This standalone browser adaptation uses a smaller set of extraction rules than the server application. The three fictional samples demonstrate the workflow. Faint print, skew, handwriting and unusual layouts can lead to errors.
 
-## Checking raw OCR quality
+## OCR evaluation on real receipts
 
-I compared the original single scan with automatic retries on [SROIE](https://huggingface.co/datasets/jsdnrs/ICDAR2019-SROIE) receipts. Each score is the mean token F1 across photos, on a 0–100 scale. The comparison counts matching words and numbers, including repeated tokens, while ignoring capitalization and word order. I used the development set to tune the algorithm, then checked a separate set of 20 receipts.
+I used original [SROIE receipt scans](https://huggingface.co/datasets/jsdnrs/ICDAR2019-SROIE) and their published annotations. The app prepared each input as it would for an upload. There were no synthetic receipts or simulated camera defects in this comparison.
 
-| Input | Development, single → automatic | Separate set, single → automatic |
-| --- | ---: | ---: |
-| Original scans | 72.89 → 77.11 (18) | 78.02 → 79.33 (16) |
-| Tilted 4–9° | 54.03 → 73.75 (20) | 60.59 → 79.00 (20) |
-| Faded with a lighting gradient | 45.56 → 72.55 (20) | 49.41 → 77.25 (20) |
-| Sideways, 90° in either direction | 4.21 → 73.92 (20) | 5.46 → 79.81 (20) |
+### 2026-12-23 · Moving from Tesseract.js to PaddleOCR
 
-These were local Node.js tests with Tesseract.js and a canvas approximation of the browser. Two development originals and four validation originals exceeded the 25-megapixel limit. The three simulated conditions used resized copies of every receipt. Performance on new camera photos can differ. On the 16 accepted validation originals, three scores improved and 13 stayed the same. One simulated shadow case got worse. Token F1 measures raw text recovery, and a single wrong digit can still change a total. Check the image before approving an entry.
+The browser now tries PP-OCRv6 Small first and reports when it uses the Tesseract.js fallback. The model runs locally with PaddleOCR.js 0.4.2 and ONNX Runtime Web 1.24.3. I kept the fallback for devices that cannot initialize the larger model. No OCR API key or per-scan payment is required.
+
+### Held-out results
+
+For the first comparison, I froze the recognition and extraction code before testing both engines on 20 test-split receipts (seed `20261232`). Four exceeded the demo's 25-megapixel limit, leaving the same 16 accepted images for both engines. No scans were excluded based on OCR output.
+
+| Engine | Raw token F1 / 100 | Merchant | Date | Total | All three |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tesseract.js 7.0.0 with automatic retries | 65.53 | 3/16 | 5/16 | 4/16 | 1/16 |
+| PP-OCRv6 Small with photo recovery | **91.21** | **5/16** | **8/16** | **8/16** | 1/16 |
+
+PaddleOCR had higher token F1 on all 16 receipts. That improvement came with a speed trade-off. Median time per scan went from 0.88 to 3.13 seconds in local Node.js runs with the models already loaded. Browser and device speeds will vary.
+
+After the first comparison, I checked separate real phone photos offline. Two were WebP. I added support for still WebP, aligned prices using the tilt of detected text, and used nearby weekdays and independent payment amounts to resolve some ambiguities. A printed website can corroborate an existing merchant header. Rerunning the same 16 scans gave the same aggregate scores. This rerun is a regression check on a known set. The phone photos and their contents stay outside this repository.
+
+**The field parser still needs work.** With PaddleOCR it left seven dates and seven totals blank and returned one incorrect value for each. Only one receipt had all three fields correct. Ambiguous dates and disputed totals stay blank for review.
+
+Token F1 measures overlap between recognized and annotated words and numbers, including repetitions. It ignores case and word order, then averages one score per receipt. Field counts use the same parser for both engines. Merchant names must match after case and whitespace normalization, dates must match exactly, and amounts must be numerically equal. Blanks count as misses. SROIE does not label currency.
+
+### Development comparisons
+
+On the training split (seed `42`), two of 20 scans exceeded the same limit. I used the other 18 for model selection. Every row starts from those original images. Preprocessing in the table describes a step in the OCR pipeline.
+
+| Development approach | Mean token F1 / 100 |
+| --- | ---: |
+| Tesseract, single block (PSM 6) | 72.89 |
+| Tesseract, single column (PSM 4) | 69.73 |
+| Tesseract, grayscale and automatic contrast | 65.04 |
+| Tesseract, local lighting normalization | 70.91 |
+| Tesseract, selective rotation and lighting retries | 73.32 |
+| Tesseract, smoothing upright scans below 60 confidence | 75.76 |
+| Tesseract, automatic retries including smoothing below 70 confidence | 77.11 |
+| PP-OCRv6 Tiny, single scan | 84.42 |
+| PP-OCRv6 Small, single scan | 90.27 |
+| PP-OCRv6 Small, photo recovery | **90.32** |
+
+These small samples cannot establish accuracy on other shops, languages or phone photos. The scores use the dataset's labels without a separate human audit.
+
+### Reproduce the two shipped engines
+
+From this repository, use Python 3.9+ and Node.js 22+. The [downloader](scripts/fetch-sroie.py) uses the Python standard library to fetch the 20 public test scans and annotations to a temporary directory outside the repository. It checks the Hugging Face Dataset Viewer revision `bffe40c26759f3376ec2b3ae9031dbba54cd587c` and a SHA-256 digest of the scans, labels and transcripts. It reads the dataset dates day-first.
+
+```sh
+DATA="$(mktemp -d /tmp/receipt-review.XXXXXXXX)/sroie"
+python3 scripts/fetch-sroie.py "$DATA"
+npm ci --ignore-scripts
+npm install --no-save --package-lock=false --ignore-scripts @napi-rs/canvas@1.2.1
+node scripts/evaluate.mjs "$DATA" "$DATA/refs.json"
+```
+
+The [comparison script](scripts/evaluate.mjs) runs the bundled models locally, applies the demo's upload limits and prints aggregate scores. Node canvas and worker adapters approximate browser rendering and reuse initialized models. The comparison does not upload images or save OCR predictions.
 
 ## Run locally
 
-Serve the repository root with a static web server, for example `python3 -m http.server 8080 --bind 127.0.0.1`. Visit [localhost:8080](http://127.0.0.1:8080/). The submitted assets are ready to serve without installing dependencies.
+Serve a copy of the tracked files to keep private test photos and other local files outside the web root. The committed assets are ready to use without installing dependencies.
+
+```sh
+SITE=$(mktemp -d)
+git archive HEAD | tar -x -C "$SITE"
+python3 -m http.server 8080 --bind 127.0.0.1 --directory "$SITE"
+```
+
+Visit [localhost:8080](http://127.0.0.1:8080/).
 
 For development, use Node.js 22 or newer.
 
 ```sh
 npm ci --ignore-scripts
 npm run vendor
+(cd vendor/paddle && shasum -a 256 --check SHA256SUMS)
 node scripts/samples.mjs
 npm test
 ```
 
-The vendor script copies the pinned OCR assets and notices into [vendor](vendor/). The sample script regenerates the OCR text from three fictional PNGs in [assets](assets/). Only use fictional images in this public repository.
+The vendor script rebuilds the JavaScript bundle, copies the matching WASM runtime and verifies both model archives against pinned checksums. It downloads official weights only if the local archives are missing. The sample script regenerates the OCR text from three fictional PNGs in [assets](assets/). Only use fictional images in this public repository.
 
 ## Credits
+
+[PaddleOCR.js](https://github.com/PaddlePaddle/PaddleOCR/tree/main/paddleocr-js), the [detector](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det), [recognizer](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec) and their runtime dependencies are documented in [the PaddleOCR license notices](vendor/paddle/LICENSES.txt).
 
 [Tesseract.js](https://github.com/naptha/tesseract.js), the English model and dependency licenses are documented in [vendor/LICENSES.txt](vendor/LICENSES.txt). [DM Sans](assets/dm-sans-LICENSE.txt) and [Source Serif 4](assets/source-serif-4-LICENSE.txt) are bundled under the SIL Open Font License.

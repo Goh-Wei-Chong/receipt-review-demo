@@ -74,13 +74,16 @@ function renderForm() {
   byId("fields").disabled = entry.approved || scanning;
   byId("status").textContent = scanning ? "Scanning" : entry.approved ? "Approved" : "Needs review";
   byId("status").classList.toggle("approved", entry.approved);
-  byId("hint").textContent = scanning
-    ? "Reading the image on your device…"
-    : entry.approved
-      ? "Added to your ledger and ready to export."
-      : entry.enhanced
-        ? "Using a clearer scan from an adjusted copy. Check it against the original image."
-        : "Compare with the receipt and edit any field.";
+  let hint = "Compare with the receipt and edit any field.";
+  if (entry.engine === "Tesseract") {
+    hint = "PaddleOCR was unavailable. Check this Tesseract fallback against the image.";
+  } else if (entry.engine) {
+    hint = entry.engine + (entry.enhanced ? " used an adjusted copy." : " read this image.");
+    hint += " Check the details before approving.";
+  }
+  if (entry.approved) hint = "Added to your ledger and ready to export.";
+  if (scanning) hint = "Reading the image on your device…";
+  byId("hint").textContent = hint;
   byId("approve").parentElement.hidden = entry.approved;
   byId("approved-actions").hidden = !entry.approved;
 }
@@ -166,11 +169,10 @@ function setBusy(flag) {
   if (flag) updateProgress(0);
 }
 
-function updateProgress(fraction, retrying = false) {
+function updateProgress(fraction, retrying = false, stage) {
   const percent = Math.round(fraction * 100);
-  byId("scanning").textContent =
-    (retrying ? "Checking another scan" : percent < 50 ? "Loading OCR" : "Reading receipt") +
-    " · " + percent + "%";
+  const label = stage || (retrying ? "Checking another scan" : "Reading receipt");
+  byId("scanning").textContent = label + " · " + percent + "%";
   document.querySelector("progress").value = percent;
 }
 
@@ -202,9 +204,11 @@ async function scan(file) {
     }
     renderForm();
     displaySource();
-    const { text, weak, enhanced, firstText } = await recognize(canvas, updateProgress);
+    const { text, weak, enhanced, engine, firstText } = await recognize(canvas, updateProgress);
     const fields = extractFields(text, firstText);
-    Object.assign(current(), { text, enhanced, original: fields, fields: { ...fields }, approved: false });
+    Object.assign(current(), {
+      text, enhanced, engine, original: fields, fields: { ...fields }, approved: false,
+    });
     if (weak) {
       const message = text.trim() ? "Some text may be wrong." : "No text was detected.";
       notify(message + " Check the fields or retake the photo upright, cropped closely and evenly lit.");
@@ -214,7 +218,7 @@ async function scan(file) {
     notify(
       err instanceof Error && err.name === "Error"
         ? err.message
-        : "Could not read that image. Try another JPEG or PNG.",
+        : "Could not read that image. Try another JPEG, PNG or still WebP.",
     );
   } finally {
     setBusy(false);
