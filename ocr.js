@@ -1,3 +1,5 @@
+import { readPhoto } from "./photo.js";
+
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_PIXELS = 25_000_000;
 const MAX_EDGE = 2000;
@@ -72,12 +74,30 @@ const steps = {
   "initializing tesseract": [0.23, 0.28],
   "loading language traineddata": [0.28, 0.46],
   "initializing api": [0.46, 0.5],
-  "recognizing text": [0.5, 0.99],
 };
+const passes = [
+  [0.5, 0.8],
+  [0.8, 0.94],
+  [0.94, 0.99],
+];
+
+async function createWorker(errorHandler, logger) {
+  const { default: Tesseract } = await import("./vendor/tesseract.esm.min.js");
+  const worker = await Tesseract.createWorker("eng", Tesseract.OEM.LSTM_ONLY, {
+    workerPath: new URL("worker.js", ASSETS).href,
+    workerBlobURL: false,
+    corePath: ASSETS.href,
+    langPath: ASSETS.href,
+    cacheMethod: "none",
+    errorHandler,
+    logger,
+  });
+  return { worker, mode: Tesseract.PSM.SINGLE_BLOCK };
+}
 
 // One disposable worker per scan. The engine gets the prepared pixels only,
 // never a URL or the original file with its embedded metadata.
-export async function recognize(canvas, onProgress = () => {}) {
+export async function recognize(canvas, onProgress = () => {}, startWorker = createWorker) {
   if (
     !(canvas instanceof HTMLCanvasElement) ||
     !canvas.width ||
@@ -91,50 +111,58 @@ export async function recognize(canvas, onProgress = () => {}) {
   let finished = false;
   let timedOut = false;
   let lastProgress = 0;
+  let pass = -1;
+  let best;
   onProgress(0);
 
   async function scan(errorHandler) {
-    const { default: Tesseract } = await import("./vendor/tesseract.esm.min.js");
-    if (finished) return;
-    worker = await Tesseract.createWorker("eng", Tesseract.OEM.LSTM_ONLY, {
-      workerPath: new URL("worker.js", ASSETS).href,
-      workerBlobURL: false,
-      corePath: ASSETS.href,
-      langPath: ASSETS.href,
-      cacheMethod: "none",
-      errorHandler,
-      logger({ status, progress }) {
-        if (finished || !steps[status] || !Number.isFinite(progress)) return;
-        const [start, end] = steps[status];
-        lastProgress = Math.max(lastProgress, Math.min(end, start + progress * (end - start)));
-        onProgress(lastProgress);
-      },
+    const engine = await startWorker(errorHandler, ({ status, progress }) => {
+      const step = status === "recognizing text" ? passes[pass] : steps[status];
+      if (finished || !step || !Number.isFinite(progress)) return;
+      const [start, end] = step;
+      lastProgress = Math.max(lastProgress, Math.min(end, start + progress * (end - start)));
+      onProgress(lastProgress, pass > 0);
     });
+    worker = engine.worker;
     if (finished) return worker.terminate();
-    await worker.setParameters({ tessedit_pageseg_mode: Tesseract.PSM.SINGLE_BLOCK });
-    const result = await worker.recognize(canvas);
-    return result.data.text;
+    await worker.setParameters({ tessedit_pageseg_mode: engine.mode });
+    return readPhoto(
+      canvas,
+      async (image) => {
+        if (finished) throw new Error("Scan ended.");
+        pass++;
+        const result = await worker.recognize(image);
+        return result.data;
+      },
+      (reading) => {
+        best = reading;
+      },
+    );
   }
 
   try {
-    const text = await new Promise((resolve, reject) => {
+    await new Promise((resolve, reject) => {
       timer = setTimeout(() => {
         timedOut = true;
         reject();
       }, 60_000);
       scan(reject).then(resolve, reject);
     });
-    onProgress(1);
-    return text;
   } catch {
-    throw new Error(
-      timedOut
-        ? "Scanning took too long. Try a smaller image or a sample."
-        : "Could not scan the receipt. Check your connection and try again.",
-    );
+    // The original and all optional retries share one deadline. A failed
+    // or timed-out retry must never discard a completed reading.
+    if (!best) {
+      throw new Error(
+        timedOut
+          ? "Scanning took too long. Try a smaller image or a sample."
+          : "Could not scan the receipt. Check your connection and try again.",
+      );
+    }
   } finally {
     finished = true;
     clearTimeout(timer);
-    await worker?.terminate();
+    await worker?.terminate().catch(() => {});
   }
+  onProgress(1);
+  return best;
 }

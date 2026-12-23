@@ -78,7 +78,9 @@ function renderForm() {
     ? "Reading the image on your device…"
     : entry.approved
       ? "Added to your ledger and ready to export."
-      : "Compare with the receipt and edit any field.";
+      : entry.enhanced
+        ? "Using a clearer scan from an adjusted copy. Check it against the original image."
+        : "Compare with the receipt and edit any field.";
   byId("approve").parentElement.hidden = entry.approved;
   byId("approved-actions").hidden = !entry.approved;
 }
@@ -164,10 +166,11 @@ function setBusy(flag) {
   if (flag) updateProgress(0);
 }
 
-function updateProgress(fraction) {
+function updateProgress(fraction, retrying = false) {
   const percent = Math.round(fraction * 100);
   byId("scanning").textContent =
-    (percent < 50 ? "Loading OCR" : "Reading receipt") + " · " + percent + "%";
+    (retrying ? "Checking another scan" : percent < 50 ? "Loading OCR" : "Reading receipt") +
+    " · " + percent + "%";
   document.querySelector("progress").value = percent;
 }
 
@@ -199,11 +202,13 @@ async function scan(file) {
     }
     renderForm();
     displaySource();
-    const text = await recognize(canvas, updateProgress);
-    const fields = extractFields(text);
-    Object.assign(current(), { text, original: fields, fields: { ...fields }, approved: false });
-    if (!text.trim()) notify("No text was detected. Try a clearer photo or enter the fields manually.");
-    else if (Object.values(fields).some((value) => !value))
+    const { text, weak, enhanced, firstText } = await recognize(canvas, updateProgress);
+    const fields = extractFields(text, firstText);
+    Object.assign(current(), { text, enhanced, original: fields, fields: { ...fields }, approved: false });
+    if (weak) {
+      const message = text.trim() ? "Some text may be wrong." : "No text was detected.";
+      notify(message + " Check the fields or retake the photo upright, cropped closely and evenly lit.");
+    } else if (Object.values(fields).some((value) => !value))
       notify("Some details were unclear. Fill in the missing fields before approving.");
   } catch (err) {
     notify(
@@ -215,8 +220,6 @@ async function scan(file) {
     setBusy(false);
     displaySource();
     renderForm();
-    if (!byId("notice").textContent)
-      byId("hint").textContent = "OCR complete. Compare the fields with the image.";
   }
 }
 

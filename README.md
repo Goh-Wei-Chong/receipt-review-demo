@@ -15,11 +15,25 @@ Turn a receipt image into an expense entry. Compare the original photo with the 
 
 - **Image preparation** checks JPEG and PNG signatures and dimensions, handles orientation and limits the longest side to 2,000 pixels. Each tab can hold up to six selected photos in addition to the fictional samples.
 - **Recognition** uses a disposable Tesseract.js worker and an English LSTM model. The sample previews use precomputed OCR from the same images. Selecting a file or pressing Run OCR processes the actual pixels in the browser.
+- **Photo recovery** checks text alignment and contrast on a thumbnail. A weak reading, faint print or likely tilt can trigger a second scan on an adjusted copy. The app straightens tilted text, evens out shadows on faint pages and smooths grain on upright, high-contrast photos. Sideways pages can need a third scan to find the right direction. All attempts share a 60-second limit. The app compares complete readings using confidence, text coverage and price patterns. A failed retry leaves the best completed reading available.
 - **Extraction** uses text rules for merchant, transaction date, currency and total. For example, a bare dollar sign cannot establish which dollar currency was used. Uncertain fields can be left blank for review.
 - **Review** keeps the prediction separate from edits, validates dates and amounts, groups totals by currency and protects CSV cells against spreadsheet formulas.
 - **Isolation** is built into the static deployment. There is no account, database connection, receipt API, analytics script or persistent receipt store. The site serves its own static files, including OCR assets. Selected images, recognized text and edits stay in memory in the current tab. Reset or refresh to clear them. Downloaded CSV files remain on the device.
 
 This is a standalone browser adaptation of the receipt review workflow. It uses a smaller set of extraction rules than the server application. The three fictional samples are functional examples, not an accuracy benchmark. Faint print, skew, handwriting and unusual layouts can lead to errors.
+
+## Checking raw OCR quality
+
+I compared the original single scan with automatic retries on [SROIE](https://huggingface.co/datasets/jsdnrs/ICDAR2019-SROIE) receipts. Each score is the mean token F1 across photos, on a 0–100 scale. The comparison counts matching words and numbers, including repeated tokens, while ignoring capitalization and word order. I used the development set to tune the algorithm, then checked a separate set of 20 receipts.
+
+| Input | Development, single → automatic | Separate set, single → automatic |
+| --- | ---: | ---: |
+| Original scans | 72.89 → 77.11 (18) | 78.02 → 79.33 (16) |
+| Tilted 4–9° | 54.03 → 73.75 (20) | 60.59 → 79.00 (20) |
+| Faded with a lighting gradient | 45.56 → 72.55 (20) | 49.41 → 77.25 (20) |
+| Sideways, 90° in either direction | 4.21 → 73.92 (20) | 5.46 → 79.81 (20) |
+
+These were local Node.js tests with Tesseract.js and a canvas approximation of the browser. Two development originals and four validation originals exceeded the 25-megapixel limit. The three simulated conditions used resized copies of every receipt. Performance on new camera photos can differ. On the 16 accepted validation originals, three scores improved and 13 stayed the same. One simulated shadow case got worse. Token F1 measures raw text recovery, and a single wrong digit can still change a total. Check the image before approving an entry.
 
 ## Run locally
 

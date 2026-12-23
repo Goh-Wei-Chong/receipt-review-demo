@@ -73,3 +73,19 @@ test("checks calendar dates and both unambiguous numeric orders", () => {
   assert.equal(extractFields("Date: 2025-13-01").date, "");
   assert.equal(extractFields("16MAR2026").date, "2026-03-16");
 });
+
+test("a clearer scan cannot override negative or conflicting totals", () => {
+  const adjusted = "DEMO CAFE\nTotal Amount: $6.20";
+  for (const first of [
+    "TOTAL SGD -6.20",
+    "TOTAL ($6.20)",
+    "TOTAL 6.20-",
+    "TOTAL $8.20",
+    "TOTAL $6.20\nTOTAL $8.20",
+  ]) {
+    assert.equal(extractFields(adjusted, first).total, "");
+  }
+  assert.equal(extractFields(adjusted + "\nNeti Total: $8.20").total, "");
+  assert.equal(extractFields(adjusted + "\nNett Total: $6.20").total, "6.20");
+  assert.equal(extractFields(adjusted, "|||").total, "6.20");
+});

@@ -90,10 +90,12 @@ function stripMoneyLabels(text) {
 
 function readTotal(lines) {
   const payable = [],
-    totals = [];
+    totals = [],
+    uncertain = [];
+  let negative = false;
   for (const [i, line] of lines.entries()) {
     const label = line.match(
-      /^[^a-z0-9]*(grand\s*total|total\s*(?:due|payable|amount(?: due)?|to pay)|amount\s*(?:due|payable)|net\s*total|total)/i,
+      /^[^a-z0-9]*(grand\s*total|total\s*(?:due|payable|amount(?: due)?|to pay)|amount\s*(?:due|payable)|net[a-z]?\s*total|total)/i,
     );
     if (!label) continue;
     const suffix = line
@@ -102,31 +104,46 @@ function readTotal(lines) {
     const rest = stripMoneyLabels(suffix);
     const next = lines[i + 1] || "";
     const amount = rest || stripMoneyLabels(next);
+    if (/^(?:[-−–(]\s*\d|\d[\d., ]*[-−–]$)/.test(amount)) negative = true;
     if (!/^(?:\d{1,9}|\d{1,3}(?:,\d{3}){1,2})(?:\.\s*\d{1,2})?$/.test(amount)) continue;
     const value = Number(amount.replace(/[,\s]/g, "")).toFixed(2);
-    const group = label[1].toLowerCase() === "total" ? totals : payable;
+    // A damaged "net total" label can veto a conflicting guess, but cannot
+    // supply a new amount on its own.
+    const group = /^net[a-z]\s*total/i.test(label[1])
+      ? uncertain
+      : label[1].toLowerCase() === "total" ? totals : payable;
     group.push({ value, currency: readCurrency(rest ? suffix : suffix + " " + next) });
   }
   const candidates = payable.length ? payable : totals;
+  const total = unique(candidates.map((row) => row.value));
+  const conflict = negative || (candidates.length > 0 && !total) ||
+    uncertain.some((row) => total && row.value !== total);
   return {
-    total: unique(candidates.map((row) => row.value)),
+    total: conflict ? "" : total,
+    conflict,
     currency: unique(candidates.map((row) => row.currency)),
   };
 }
 
-export function extractFields(text) {
-  const lines = text
+function normalizedLines(text) {
+  return text
     .normalize("NFKC")
     .split(/\r?\n/)
     .map((s) => s.trim().replace(/\s+/g, " "))
     .filter(Boolean);
+}
+
+export function extractFields(text, firstText = "") {
+  const lines = normalizedLines(text);
   const { total, currency } = readTotal(lines);
+  const first = firstText && readTotal(normalizedLines(firstText));
+  const disputed = first && (first.conflict || (first.total && first.total !== total));
   const dates = lines.filter((line) => !/\b(?:expires?|expiry|valid until|due date)\b/i.test(line));
   const labelled = dates.filter((line) => /\bdate\b/i.test(line));
   return {
     merchant: readMerchant(lines),
     date: unique((labelled.length ? labelled : dates).map(readDate)),
     currency: currency || readCurrency(lines.join("\n")),
-    total,
+    total: disputed ? "" : total,
   };
 }
