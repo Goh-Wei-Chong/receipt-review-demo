@@ -1,13 +1,12 @@
-node_modules/
-.DS_Store
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.streamlit/secrets.toml
 .env*
-.cache/
-*.log
-*.traineddata
+*.sqlite*
+*.db
 *.csv
 data/
 uploads/
-receipts test/
-*.db
-*.sqlite*
-.streamlit/
