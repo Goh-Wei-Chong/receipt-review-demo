@@ -1,8 +1,17 @@
-# Receipt Review
+# Receipt Review — Browser demo
 
-[Try the interactive demo](https://goh-wei-chong.github.io/receipt-review-demo/) · No account required
+[Try the OCR demo](https://goh-wei-chong.github.io/receipt-review-demo/) ·
+[See the hybrid results](#paddleocr-and-gemini-comparison) ·
+[Browser benchmarks](#ocr-evaluation-on-real-receipts)
 
-Turn a receipt image into an expense entry. Compare the original photo with the raw OCR text, correct the extracted fields and export approved entries to CSV.
+Turn a receipt photo into an expense entry. Check the OCR text against the photo,
+correct the fields and export approved entries to CSV. **This demo runs in your
+browser** with PaddleOCR and JavaScript rules. It needs no account and makes no
+Gemini requests.
+
+I also built a private version that pairs **PaddleOCR with Gemini 3.1 Flash-Lite**.
+On eight real receipts, the hybrid matched Gemini's image results using **61.4%
+fewer prompt tokens**. The comparison below covers that separate experiment.
 
 ## Try it in a minute
 
@@ -10,6 +19,47 @@ Turn a receipt image into an expense entry. Compare the original photo with the 
 2. Change `DEMO CAFE` to `Demo Cafe`. The original value stays visible under the edit.
 3. Choose **Approve receipt**, then **View ledger** to see the corrected entry. Try another sample with the arrows, or choose a printed English receipt.
 4. **Export CSV** downloads only approved rows. Open a second tab to see its independent, empty ledger.
+
+## PaddleOCR and Gemini comparison
+
+All three totals my Python rules missed were already in the OCR text. The rules
+picked the wrong amount once and left two totals blank. Could Gemini find the
+right numbers without seeing the photo?
+
+I tested all three approaches on the **same eight real [SROIE scans](https://huggingface.co/datasets/jsdnrs/ICDAR2019-SROIE)**
+from four merchants. A complete match means the merchant, date and total all
+matched the published labels on a single receipt. Currency was unlabelled.
+
+| Method | Merchant | Date | Total | Complete matches | Median time | Prompt tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PaddleOCR + Python rules | 6/8 | 8/8 | 5/8 | 4/8 | 1.09 s | — |
+| Gemini reading the image | 7/8 | 8/8 | 8/8 | 7/8 | 2.93 s | 10,116 |
+| **PaddleOCR text + Gemini** | **7/8** | **8/8** | **8/8** | **7/8** | **2.03 s** | **3,909** |
+
+Gemini recovered all three missed totals from the transcript. Both Gemini
+methods matched the same **23 of 24 fields**. The remaining difference was a
+misspelling in a published merchant name. I kept the original label when scoring.
+
+I made the hybrid optional in the private app. PaddleOCR reads the photo first.
+The user can remove sensitive information and explicitly submit the remaining
+text to Gemini. OCR alone is still the default.
+
+<details>
+<summary>How I measured the results and what the sample can tell us</summary>
+
+I selected eight public scans after a privacy review, before comparing extraction
+results. The zero-based SROIE test rows were 153, 246, 248, 256, 265, 282, 336
+and 341 at revision `bffe40c26759f3376ec2b3ae9031dbba54cd587c`. Both text
+methods used the same unedited PP-OCRv6 Small transcripts. Both Gemini methods
+used the same instructions, JSON schema and day-first date policy.
+
+Prompt tokens are totals across eight successful responses per Gemini method.
+Median times include OCR where used and exclude a timed-out image request.
+The slowest successful hybrid run took 9.71 seconds. This small sample cannot
+predict performance on other merchants or phone photos. The browser's separate
+16-scan evaluation appears [below](#ocr-evaluation-on-real-receipts).
+
+</details>
 
 ## Design
 
